@@ -40,13 +40,81 @@ Deno.serve(async (req) => {
       .from('salons')
       .select('razorpay_linked_account_id')
       .eq('id', salonId)
-      .single()
+      .maybeSingle()
 
     const linkedAccountId = salon?.razorpay_linked_account_id
 
+    // Enforce booking's server-stored total_amount to prevent client amount tampering
+    let finalAmount = Number(amount) || 0
+    if (bookingId) {
+      const { data: bookingData } = await supabaseAdmin
+        .from('bookings')
+        .select('total_amount, salon_id, booking_date, booking_time, person_count')
+        .eq('id', bookingId)
+        .maybeSingle()
+      if (bookingData?.total_amount != null) {
+        finalAmount = Number(bookingData.total_amount)
+      }
+
+      // Automatically recheck slot seat availability on backend before taking payment
+      if (bookingData?.salon_id && bookingData?.booking_date && bookingData?.booking_time) {
+        const { data: targetSalon } = await supabaseAdmin
+          .from('salons')
+          .select('total_seats, is_emergency_mode, is_booking_paused')
+          .eq('id', bookingData.salon_id)
+          .single()
+
+        if (targetSalon?.is_emergency_mode || targetSalon?.is_booking_paused) {
+          return new Response(
+            JSON.stringify({ success: false, error: 'Sorry, this salon is currently closed or not taking bookings.' }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+          )
+        }
+
+        const { data: blockedSlots } = await supabaseAdmin
+          .from('slots')
+          .select('id')
+          .eq('salon_id', bookingData.salon_id)
+          .eq('slot_date', bookingData.booking_date)
+          .eq('slot_time', bookingData.booking_time)
+          .eq('status', 'blocked')
+
+        if (blockedSlots && blockedSlots.length > 0) {
+          return new Response(
+            JSON.stringify({ success: false, error: 'Sorry, this time slot has been blocked by the salon. Please choose another time.' }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+          )
+        }
+
+        const { data: slotBookings } = await supabaseAdmin
+          .from('bookings')
+          .select('person_count, status, payment_status, payment_method')
+          .eq('salon_id', bookingData.salon_id)
+          .eq('booking_date', bookingData.booking_date)
+          .eq('booking_time', bookingData.booking_time)
+          .neq('id', bookingId)
+          .not('status', 'in', '("cancelled","rejected","pending_payment")')
+
+        const currentBookedSeats = (slotBookings || []).reduce((acc: number, curr: any) => {
+          if (curr.payment_method === 'razorpay' && curr.payment_status === 'pending') return acc;
+          return acc + (curr.person_count || 1);
+        }, 0)
+
+        const requiredSeats = bookingData.person_count || 1
+        const maxSeats = targetSalon?.total_seats || 4
+
+        if (currentBookedSeats + requiredSeats > maxSeats) {
+          return new Response(
+            JSON.stringify({ success: false, error: 'Sorry, this slot no longer has available seats. All seats have been booked.' }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+          )
+        }
+      }
+    }
+
     // 3. Calculate the platform split (5% platform fee retained by us)
     const platformFeePercentage = 5
-    const totalAmountPaise = Math.round(amount * 100)
+    const totalAmountPaise = Math.round(finalAmount * 100)
     const platformFeePaise = Math.round(totalAmountPaise * (platformFeePercentage / 100))
     const ownerSharePaise = totalAmountPaise - platformFeePaise
 

@@ -6,6 +6,112 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
+const normalizePlaceString = (value: string) =>
+  (value || "")
+    .toLowerCase()
+    .replace(/[-_.]/g, " ")
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const getBestLocationMatch = (address: string, locations: any[]) => {
+  if (!address || !locations || locations.length === 0) return null;
+
+  const rawAddress = address.split("|||")[0].replace(/\|\|.*$/, "").trim();
+  const normalizedAddress = normalizePlaceString(rawAddress);
+  if (!normalizedAddress) return null;
+
+  const segments = rawAddress
+    .split(/[,;|/\n]/)
+    .map((s) => normalizePlaceString(s))
+    .filter(Boolean);
+
+  const candidates = (locations || [])
+    .map((loc: any) => ({
+      ...loc,
+      normalizedName: normalizePlaceString(loc.name),
+    }))
+    .filter((loc) => loc.normalizedName.length > 0);
+
+  const matches = candidates.filter((loc) => {
+    const name = loc.normalizedName;
+    const regex = new RegExp(`(^|\\s)${name}(\\s|$)`, "i");
+    return regex.test(normalizedAddress);
+  });
+
+  if (matches.length === 0) {
+    const subMatches = candidates.filter((loc) =>
+      normalizedAddress.includes(loc.normalizedName)
+    );
+    if (subMatches.length === 0) return null;
+    matches.push(...subMatches);
+  }
+
+  const scored = matches.map((loc) => {
+    const name = loc.normalizedName;
+    const tokens = name.split(" ").length;
+
+    const exactSegIndex = segments.findIndex((seg) => seg === name);
+    const subSegIndex = segments.findIndex((seg) => {
+      const reg = new RegExp(`(^|\\s)${name}(\\s|$)`, "i");
+      return reg.test(seg);
+    });
+
+    const hasExactSegment = exactSegIndex !== -1;
+    const segmentIndex =
+      exactSegIndex !== -1
+        ? exactSegIndex
+        : subSegIndex !== -1
+        ? subSegIndex
+        : 999;
+
+    const occurrences = (
+      normalizedAddress.match(new RegExp(`(^|\\s)${name}(\\s|$)`, "gi")) || []
+    ).length;
+    const firstPos = normalizedAddress.indexOf(name);
+
+    return {
+      loc,
+      tokens,
+      hasExactSegment,
+      segmentIndex,
+      occurrences,
+      firstPos: firstPos !== -1 ? firstPos : 9999,
+    };
+  });
+
+  scored.sort((a, b) => {
+    // 1. More specific multi-word tokens (e.g. "Anna Nagar" over "Chennai")
+    if (b.tokens !== a.tokens) {
+      return b.tokens - a.tokens;
+    }
+
+    // 2. Earlier segment in address hierarchy (locality comes before city)
+    if (a.segmentIndex !== b.segmentIndex) {
+      return a.segmentIndex - b.segmentIndex;
+    }
+
+    // 3. Exact segment match (standalone area vs embedded phrase)
+    if (a.hasExactSegment !== b.hasExactSegment) {
+      return a.hasExactSegment ? -1 : 1;
+    }
+
+    // 4. Mention frequency
+    if (b.occurrences !== a.occurrences) {
+      return b.occurrences - a.occurrences;
+    }
+
+    // 5. Position in string
+    if (a.firstPos !== b.firstPos) {
+      return a.firstPos - b.firstPos;
+    }
+
+    return 0;
+  });
+
+  return scored[0].loc;
+};
+
 async function recalculateSalonLocations(supabaseAdmin: any) {
   const { data: locations } = await supabaseAdmin
     .from('locations')
@@ -20,48 +126,7 @@ async function recalculateSalonLocations(supabaseAdmin: any) {
 
   if (!salons || salons.length === 0) return;
 
-  const normalizePlaceString = (value: string) =>
-    (value || "")
-      .toLowerCase()
-      .replace(/[-_.]/g, " ")
-      .replace(/[^ - \w\s]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-
-  const getBestLocationMatch = (address: string, locs: any[]) => {
-    const normalizedAddress = normalizePlaceString(address);
-    const candidates = locs
-      .map((loc: any) => ({
-        ...loc,
-        normalizedName: normalizePlaceString(loc.name),
-      }))
-      .filter((loc) => loc.normalizedName.length > 0);
-
-    const exactMatches = candidates.filter((loc) => {
-      const name = loc.normalizedName;
-      return (
-        normalizedAddress === name ||
-        normalizedAddress.startsWith(`${name} `) ||
-        normalizedAddress.endsWith(` ${name}`) ||
-        normalizedAddress.includes(` ${name} `)
-      );
-    });
-
-    const matches = exactMatches.length
-      ? exactMatches
-      : candidates.filter((loc) => normalizedAddress.includes(loc.normalizedName));
-
-    if (!matches.length) return null;
-
-    return matches.sort((a, b) => {
-      const aTokens = a.normalizedName.split(" ").length;
-      const bTokens = b.normalizedName.split(" ").length;
-      if (bTokens !== aTokens) return bTokens - aTokens;
-      return b.normalizedName.length - a.normalizedName.length;
-    })[0];
-  };
-
-  const fallbackLoc = locations.find((loc: any) => loc.name.toLowerCase() === 'chennai') || locations[0];
+const fallbackLoc = locations.find((loc: any) => loc.name.toLowerCase() === 'chennai') || locations[0];
 
   for (const salon of salons) {
     const matched = getBestLocationMatch(salon.address || "", locations);
@@ -172,20 +237,10 @@ Deno.serve(async (req: Request) => {
 
       case 'UPDATE':
         if (table === 'salons' && data.address) {
-          const normalizePlaceString = (value: string) => (value || "").toLowerCase().replace(/[-_.]/g, " ").replace(/[^ - \w\s]/g, " ").replace(/\s+/g, " ").trim();
           const { data: locations } = await supabaseAdmin.from('locations').select('id, name').eq('is_active', true);
           if (locations && locations.length > 0) {
-            const normalizedAddress = normalizePlaceString(data.address);
-            const candidates = locations.map((loc: any) => ({ ...loc, normalizedName: normalizePlaceString(loc.name) })).filter((loc: any) => loc.normalizedName.length > 0);
-            const exactMatches = candidates.filter((loc: any) => normalizedAddress === loc.normalizedName || normalizedAddress.startsWith(`${loc.normalizedName} `) || normalizedAddress.endsWith(` ${loc.normalizedName}`) || normalizedAddress.includes(` ${loc.normalizedName} `));
-            const matches = exactMatches.length ? exactMatches : candidates.filter((loc: any) => normalizedAddress.includes(loc.normalizedName));
-            if (matches.length > 0) {
-              const matchedLoc = matches.sort((a: any, b: any) => {
-                const aTokens = a.normalizedName.split(" ").length;
-                const bTokens = b.normalizedName.split(" ").length;
-                if (bTokens !== aTokens) return bTokens - aTokens;
-                return b.normalizedName.length - a.normalizedName.length;
-              })[0];
+            const matchedLoc = getBestLocationMatch(data.address, locations);
+            if (matchedLoc) {
               data.location_id = matchedLoc.id;
             } else {
               const fallbackLoc = locations.find((loc: any) => loc.name.toLowerCase() === 'chennai') || locations[0];

@@ -36,6 +36,27 @@ Deno.serve(async (req) => {
       throw new Error('Booking not found')
     }
 
+    // ── 1b. Verify caller authorization ──
+    const authHeader = req.headers.get('Authorization')
+    if (authHeader) {
+      try {
+        const token = authHeader.replace(/^Bearer\s+/i, '')
+        const { data: authUser } = await supabaseAdmin.auth.getUser(token)
+        if (authUser?.user) {
+          const isCustomer = authUser.user.id === booking.customer_id
+          const isOwner = authUser.user.id === booking.salons?.owner_id
+          if (!isCustomer && !isOwner) {
+            return new Response(
+              JSON.stringify({ success: false, error: 'Unauthorized: You do not have permission to cancel this booking.' }),
+              { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 403 }
+            )
+          }
+        }
+      } catch (authErr) {
+        console.warn('[cancel-booking] Auth header check warning:', authErr)
+      }
+    }
+
     // 2. Fetch Razorpay credentials from platform_config table
     const { data: config } = await supabaseAdmin
       .from('platform_config')
@@ -304,8 +325,8 @@ Deno.serve(async (req) => {
       sent_by_admin: null,
     })
 
-    // B. Notify salon owner
-    if (salonOwnerId) {
+    // B. Notify salon owner (only for confirmed bookings, not uncompleted pending payment checkouts)
+    if (salonOwnerId && booking.status !== 'pending_payment') {
       // 1. Fetch customer details
       let customerName = 'A customer'
       if (booking.customer_id) {
