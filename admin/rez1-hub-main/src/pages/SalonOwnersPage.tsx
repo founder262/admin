@@ -119,16 +119,19 @@ const SalonOwnersPage = () => {
         reason: suspendReason,
         suspended_at: new Date().toISOString(),
       });
-      // Write audit notification for the owner
-      await supabase.from("notifications").insert({
-        title: "Your Salon Has Been Suspended",
-        message: `Reason: ${suspendReason}. Please contact contact@rez1.in to resolve this.`,
-        notif_type: "system",
-        target_type: "broadcast_owners",
-        sent_by_admin: adminId,
-      }).then(({ error }) => {
-        if (error) console.warn("Audit notification insert failed:", error.message);
-      });
+      // Write audit notification for the owner (targeted only to the suspended salon's owner)
+      if (suspendedSalon?.owner_id) {
+        await supabase.from("notifications").insert({
+          title: "Your Salon Has Been Suspended",
+          message: `Reason: ${suspendReason}. Please contact contact@rez1.in to resolve this.`,
+          notif_type: "system",
+          target_type: "individual",
+          target_id: suspendedSalon.owner_id,
+          sent_by_admin: adminId,
+        }).then(({ error }) => {
+          if (error) console.warn("Audit notification insert failed:", error.message);
+        });
+      }
 
       toast.success("Salon suspended successfully. Owner notification queued.");
       setShowSuspendDialog(false);

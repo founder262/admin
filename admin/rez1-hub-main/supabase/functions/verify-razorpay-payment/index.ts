@@ -177,7 +177,7 @@ Deno.serve(async (req) => {
 
     // ── 8. Send customer confirmation notification ──
     const { error: notifErr } = await supabaseAdmin.from("notifications").insert({
-      target_type: "broadcast_customers",
+      target_type: "individual",
       target_id: updatedBooking?.customer_id,
       title: "✅ Booking Confirmed",
       message: `Your payment of ₹${updatedBooking?.total_amount} has been verified and your booking at ${salonName} is confirmed.`,
