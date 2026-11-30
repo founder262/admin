@@ -58,6 +58,34 @@ Deno.serve(async (req) => {
 
       // Automatically recheck slot seat availability on backend before taking payment
       if (bookingData?.salon_id && bookingData?.booking_date && bookingData?.booking_time) {
+        // Enforce minimum 30-minute advance booking lead time (IST +05:30)
+        const rawTime = String(bookingData.booking_time).trim().toUpperCase()
+        let h = 0, m = 0, validTime = false
+        const ampmMatch = rawTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/)
+        if (ampmMatch) {
+          h = parseInt(ampmMatch[1], 10)
+          m = parseInt(ampmMatch[2], 10)
+          if (ampmMatch[3] === 'PM' && h < 12) h += 12
+          if (ampmMatch[3] === 'AM' && h === 12) h = 0
+          validTime = true
+        } else {
+          const parts = rawTime.split(':')
+          if (parts.length >= 2) {
+            h = parseInt(parts[0], 10)
+            m = parseInt(parts[1], 10)
+            validTime = !isNaN(h) && !isNaN(m)
+          }
+        }
+        if (validTime) {
+          const slotUtcMs = new Date(`${bookingData.booking_date}T${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:00+05:30`).getTime()
+          if (!isNaN(slotUtcMs) && (slotUtcMs - Date.now()) < 30 * 60 * 1000) {
+            return new Response(
+              JSON.stringify({ success: false, error: 'Slots must be booked at least 30 minutes before the appointment time.' }),
+              { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+            )
+          }
+        }
+
         const { data: targetSalon } = await supabaseAdmin
           .from('salons')
           .select('total_seats, is_emergency_mode, is_booking_paused')
