@@ -17,6 +17,8 @@ import NotificationsPage from "./pages/NotificationsPage";
 import ServicesPage from "./pages/ServicesPage";
 import BookingsPage from "./pages/BookingsPage";
 import PaymentsPage from "./pages/PaymentsPage";
+import SalonPaymentsPage from "./pages/SalonPaymentsPage";
+import SalonPaymentDetailPage from "./pages/SalonPaymentDetailPage";
 import LocationsPage from "./pages/LocationsPage";
 import CategoriesPage from "./pages/CategoriesPage";
 import CancellationsPage from "./pages/CancellationsPage";
@@ -49,6 +51,8 @@ const App = () => (
             <Route path="/services" element={<ProtectedRoute><ServicesPage /></ProtectedRoute>} />
             <Route path="/bookings" element={<ProtectedRoute><BookingsPage /></ProtectedRoute>} />
             <Route path="/payments" element={<ProtectedRoute><PaymentsPage /></ProtectedRoute>} />
+            <Route path="/salon-payments" element={<ProtectedRoute><SalonPaymentsPage /></ProtectedRoute>} />
+            <Route path="/salon-payments/:salonId" element={<ProtectedRoute><SalonPaymentDetailPage /></ProtectedRoute>} />
             <Route path="/cancellations" element={<ProtectedRoute><CancellationsPage /></ProtectedRoute>} />
             <Route path="/locations" element={<ProtectedRoute><LocationsPage /></ProtectedRoute>} />
             <Route path="/categories" element={<ProtectedRoute><CategoriesPage /></ProtectedRoute>} />
