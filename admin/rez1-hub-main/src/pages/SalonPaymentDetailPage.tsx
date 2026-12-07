@@ -26,6 +26,7 @@ const SalonPaymentDetailPage = () => {
   const [toDate, setToDate] = useState(searchParams.get("to") || "");
   const [loading, setLoading] = useState(true);
   const [salon, setSalon] = useState<any>(null);
+  const [ownerRequestName, setOwnerRequestName] = useState<string>("");
   const [bookings, setBookings] = useState<any[]>([]);
   const [showQrModal, setShowQrModal] = useState(false);
 
@@ -35,13 +36,22 @@ const SalonPaymentDetailPage = () => {
       setLoading(true);
       try {
         const [salonsRes, bookingsRes] = await Promise.all([
-          adminApi.fetch("salons", "*", [{ column: "id", value: salonId }]),
-          adminApi.fetch("bookings", "*, customers(full_name, phone, email)", [
+          adminApi.fetch("salons", "*", salonId),
+          adminApi.fetch("bookings", "*, customers(full_name, phone, email)", undefined, [
             { column: "salon_id", value: salonId },
           ]),
         ]);
         if (salonsRes && salonsRes.length > 0) {
-          setSalon(salonsRes[0]);
+          const s = salonsRes[0];
+          setSalon(s);
+          if (s.request_id) {
+            try {
+              const reqRes = await adminApi.fetch("salon_requests", "owner_name", s.request_id);
+              if (reqRes && reqRes[0]?.owner_name) {
+                setOwnerRequestName(reqRes[0].owner_name);
+              }
+            } catch (_) {}
+          }
         }
         setBookings(bookingsRes || []);
       } catch (err) {
@@ -152,7 +162,7 @@ const SalonPaymentDetailPage = () => {
                   <User className="h-3 w-3" /> Owner / Account Holder Name
                 </p>
                 <p className="font-semibold text-foreground mt-1">
-                  {salon?.account_holder_name || "Not provided"}
+                  {salon?.account_holder_name || ownerRequestName || "Not provided"}
                 </p>
               </div>
               <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex items-center justify-between gap-2">
