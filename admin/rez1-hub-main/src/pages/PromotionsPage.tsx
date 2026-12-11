@@ -17,13 +17,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Image, Video, Plus, Pencil, Trash2, GripVertical } from "lucide-react";
+import { Image, Video, Plus, Pencil, Trash2, GripVertical, MapPin } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
 
 const PromotionsPage = () => {
   const [slides, setSlides] = useState<any[]>([]);
+  const [locations, setLocations] = useState<any[]>([]);
   const [autoplaySpeed, setAutoplaySpeed] = useState(4);
   const [showEditor, setShowEditor] = useState(false);
   const [editingSlide, setEditingSlide] = useState<any | null>(null);
@@ -36,6 +37,7 @@ const PromotionsPage = () => {
     media_url: "", 
     redirect_type: "salon", 
     redirect_value: "", 
+    location_id: "all",
     is_active: true, 
     start_date: "", 
     end_date: "" 
@@ -45,15 +47,26 @@ const PromotionsPage = () => {
 
   const fetchBanners = async () => {
     setLoading(true);
-    const { data, error } = await supabase.functions.invoke("admin-api", {
-      body: {
-        action: "SELECT",
-        table: "promo_banners",
-        query: "*",
-        orderBy: { column: "display_order", ascending: true }
-      }
-    });
-    setSlides(data?.data || []);
+    const [bannersRes, locsRes] = await Promise.all([
+      supabase.functions.invoke("admin-api", {
+        body: {
+          action: "SELECT",
+          table: "promo_banners",
+          query: "*",
+          orderBy: { column: "display_order", ascending: true }
+        }
+      }),
+      supabase.functions.invoke("admin-api", {
+        body: {
+          action: "SELECT",
+          table: "locations",
+          query: "id, name, is_active",
+          orderBy: { column: "name", ascending: true }
+        }
+      })
+    ]);
+    setSlides(bannersRes.data?.data || []);
+    setLocations(locsRes.data?.data || []);
     setLoading(false);
   };
 
@@ -93,6 +106,7 @@ const PromotionsPage = () => {
       media_url: slide.media_url, 
       redirect_type: slide.redirect_type, 
       redirect_value: slide.redirect_value, 
+      location_id: slide.location_id || "all",
       is_active: slide.is_active, 
       start_date: slide.start_date || "", 
       end_date: slide.end_date || "" 
@@ -110,6 +124,7 @@ const PromotionsPage = () => {
       media_url: "", 
       redirect_type: "category", 
       redirect_value: "", 
+      location_id: "all",
       is_active: true, 
       start_date: "", 
       end_date: "" 
@@ -153,6 +168,7 @@ const PromotionsPage = () => {
       media_url: finalUrl,
       redirect_type: form.redirect_type,
       redirect_value: form.redirect_value,
+      location_id: form.location_id && form.location_id !== "all" ? form.location_id : null,
       is_active: form.is_active,
       start_date: form.start_date || null,
       end_date: form.end_date || null,
@@ -267,8 +283,14 @@ const PromotionsPage = () => {
                       ) : null;
                     })()}
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground mt-0.5">
                     <span className="capitalize border px-1.5 rounded">{slide.media_type}</span>
+                    <span className="inline-flex items-center gap-1 rounded bg-primary/10 text-primary px-1.5 py-0.5 font-medium">
+                      <MapPin className="h-3 w-3" />
+                      {slide.location_id
+                        ? locations.find((l) => l.id === slide.location_id)?.name || "Specific Location"
+                        : "All Locations"}
+                    </span>
                     <span>Redirect: <span className="capitalize">{slide.redirect_type}</span> → {slide.redirect_value}</span>
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">Duration: {slide.start_date || 'Always'} to {slide.end_date || 'Always'}</p>
@@ -359,6 +381,23 @@ const PromotionsPage = () => {
                 <Label>Redirect Value</Label>
                 <Input value={form.redirect_value} onChange={e => setForm((f: any) => ({ ...f, redirect_value: e.target.value }))} placeholder="Salon ID / Category / URL" />
               </div>
+            </div>
+            <div className="grid gap-2">
+              <Label>Target Location</Label>
+              <Select value={form.location_id || "all"} onValueChange={v => setForm((f: any) => ({ ...f, location_id: v }))}>
+                <SelectTrigger><SelectValue placeholder="Select target location" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Locations (Global)</SelectItem>
+                  {locations.map((loc) => (
+                    <SelectItem key={loc.id} value={loc.id}>
+                      {loc.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">
+                Choose a specific area (e.g. Adyar, Avadi) so only customers in that location see this ad.
+              </p>
             </div>
             <div className="flex items-center gap-3">
               <Switch checked={form.is_active} onCheckedChange={v => setForm((f: any) => ({ ...f, is_active: v }))} />
