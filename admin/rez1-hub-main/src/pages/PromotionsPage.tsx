@@ -345,11 +345,34 @@ const PromotionsPage = () => {
                 type="file" 
                 accept={form.media_type === "video" ? "video/*" : "image/*"} 
                 onChange={e => {
-                  const file = e.target.files?.[0];
-                  if (file) {
+                  const inputEl = e.target;
+                  const file = inputEl.files?.[0];
+                  if (!file) return;
+                  const objectUrl = URL.createObjectURL(file);
+                  if (form.media_type === "video") {
+                    const probe = document.createElement("video");
+                    probe.preload = "metadata";
+                    probe.onloadedmetadata = () => {
+                      if (!probe.videoWidth || !probe.videoHeight) {
+                        URL.revokeObjectURL(objectUrl);
+                        setSelectedFile(null);
+                        inputEl.value = "";
+                        toast.error("Selected file has no video track (audio-only). Please choose a valid video file.");
+                        return;
+                      }
+                      setSelectedFile(file);
+                      setForm((f: any) => ({ ...f, media_url: objectUrl }));
+                    };
+                    probe.onerror = () => {
+                      URL.revokeObjectURL(objectUrl);
+                      setSelectedFile(null);
+                      inputEl.value = "";
+                      toast.error("This video format is not supported by the browser. Please use an H.264 MP4 video.");
+                    };
+                    probe.src = objectUrl;
+                  } else {
                     setSelectedFile(file);
-                    // Local preview
-                    setForm((f: any) => ({ ...f, media_url: URL.createObjectURL(file) }));
+                    setForm((f: any) => ({ ...f, media_url: objectUrl }));
                   }
                 }} 
               />
